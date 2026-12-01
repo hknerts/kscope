@@ -3,31 +3,33 @@
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
-};
+use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use crate::app::App;
 use crate::config::Theme;
 
 pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
-    let theme = &app.config.theme;
-    let dim = Style::default().fg(Theme::color(&theme.trace));
     let subject = app
         .selected_row()
         .map(|r| r.key())
         .unwrap_or_else(|| "—".into());
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(theme.border_focus()))
-        .title(format!(" describe · {subject} "));
+    let height = area.height.saturating_sub(1) as usize;
+    let block = super::text_frame(
+        app,
+        format!(" describe · {subject} "),
+        app.describe_scroll,
+        height,
+        app.describe_len(),
+    );
 
     // Drawn in the right-hand pane, where the list or the open tab was: the
     // contexts, header and status stay in place around it.
     let inner = block.inner(area);
     f.render_widget(block, area);
     app.viewport_height = inner.height as usize;
+    let theme = &app.config.theme;
+    let dim = Style::default().fg(Theme::color(&theme.trace));
 
     if let Some(err) = &app.describe_error {
         f.render_widget(
@@ -57,17 +59,6 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         .collect();
 
     f.render_widget(Paragraph::new(lines), inner);
-
-    let total = app.describe_len();
-    if total > height {
-        let mut state =
-            ScrollbarState::new(total.saturating_sub(height)).position(app.describe_scroll);
-        f.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight),
-            area,
-            &mut state,
-        );
-    }
 }
 
 /// Colour keys apart from values, so nesting is readable at a glance.

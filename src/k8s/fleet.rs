@@ -279,7 +279,7 @@ async fn namespace_pods(client: &kube::Client, namespace: &str) -> anyhow::Resul
         .await
         .ok()
         .map(|list| list.items.into_iter().map(Arc::new).collect());
-    Ok(super::discovery::build(&pods, replicasets.as_deref(), &[], None, &[]).pods)
+    Ok(super::discovery::build(&pods, replicasets.as_deref(), &[], None, &[], None).pods)
 }
 
 /// One object, fetched from every member: what the compare tab lines up.

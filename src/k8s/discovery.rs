@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use k8s_openapi::api::apps::v1::ReplicaSet;
+use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::{Namespace, Node, PersistentVolumeClaim, Pod};
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use kube::api::{Api, PartialObjectMeta};
@@ -24,7 +25,7 @@ use kube::{Resource, ResourceExt};
 use tokio::sync::mpsc::Sender;
 
 use super::watch::{drive, Flags};
-use super::{ContainerInfo, Inventory, NodeInfo, PodInfo, VolumeInfo};
+use super::{ContainerInfo, Inventory, JobInfo, NodeInfo, PodInfo, VolumeInfo};
 use crate::metrics::{parse_cpu, parse_memory};
 
 /// Which pods to watch.
@@ -67,13 +68,16 @@ pub fn spawn(
     tx: Sender<Update>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let scoped = |client: &kube::Client| -> (
+        type InventoryApis = (
             Api<Pod>,
             Api<PartialObjectMeta<ReplicaSet>>,
             Api<PersistentVolumeClaim>,
-        ) {
+            Api<PartialObjectMeta<Job>>,
+        );
+        let scoped = |client: &kube::Client| -> InventoryApis {
             match &scope {
                 Scope::AllNamespaces => (
+                    Api::all(client.clone()),
                     Api::all(client.clone()),
                     Api::all(client.clone()),
                     Api::all(client.clone()),
@@ -82,10 +86,11 @@ pub fn spawn(
                     Api::namespaced(client.clone(), ns),
                     Api::namespaced(client.clone(), ns),
                     Api::namespaced(client.clone(), ns),
+                    Api::namespaced(client.clone(), ns),
                 ),
             }
         };
-        let (pods_api, rs_api, pvc_api) = scoped(&client);
+        let (pods_api, rs_api, pvc_api, job_api) = scoped(&client);
         let cfg = watcher::Config::default();
 
         let (pods, pods_w) = reflector::store::<Pod>();
@@ -93,12 +98,14 @@ pub fn spawn(
         let (nodes, nodes_w) = reflector::store::<Node>();
         let (namespaces, ns_w) = reflector::store::<PartialObjectMeta<Namespace>>();
         let (claims, pvc_w) = reflector::store::<PersistentVolumeClaim>();
+        let (jobs, job_w) = reflector::store::<PartialObjectMeta<Job>>();
 
         let pods_flags = Flags::default();
         let rs_flags = Flags::default();
         let nodes_flags = Flags::default();
         let ns_flags = Flags::default();
         let pvc_flags = Flags::default();
+        let job_flags = Flags::default();
         let changed = Arc::new(AtomicBool::new(true));
 
         // Only the pod watch is essential; its failures reach the status bar.
@@ -154,10 +161,19 @@ pub fn spawn(
         );
         let pvc_watch = drive(
             pvc_w,
-            watcher(pvc_api, cfg).modify(|p| {
+            watcher(pvc_api, cfg.clone()).modify(|p| {
                 p.managed_fields_mut().clear();
             }),
             pvc_flags.clone(),
+            changed.clone(),
+            |_| {},
+        );
+        let job_watch = drive(
+            job_w,
+            watcher(job_api, cfg).modify(|j| {
+                j.managed_fields_mut().clear();
+            }),
+            job_flags.clone(),
             changed.clone(),
             |_| {},
         );
@@ -181,6 +197,7 @@ pub fn spawn(
                     &nodes.state(),
                     ns_flags.is_ready().then(|| namespaces.state()).as_deref(),
                     &claims.state(),
+                    job_flags.is_ready().then(|| jobs.state()).as_deref(),
                 );
                 if tx
                     .send(Update::Inventory(Box::new(inventory)))
@@ -200,6 +217,7 @@ pub fn spawn(
             _ = nodes_watch => {}
             _ = ns_watch => {}
             _ = pvc_watch => {}
+            _ = job_watch => {}
         }
     })
 }
@@ -214,6 +232,7 @@ pub fn build(
     node_objects: &[Arc<Node>],
     namespaces: Option<&[Arc<PartialObjectMeta<Namespace>>]>,
     claim_objects: &[Arc<PersistentVolumeClaim>],
+    job_objects: Option<&[Arc<PartialObjectMeta<Job>>]>,
 ) -> Inventory {
     let now = chrono::Utc::now();
 
@@ -280,11 +299,42 @@ pub fn build(
         .collect();
     volumes.sort_by(|a, b| a.namespace.cmp(&b.namespace).then(a.name.cmp(&b.name)));
 
+    let mut jobs: Vec<JobInfo> = job_objects
+        .unwrap_or(&[])
+        .iter()
+        .map(|j| convert_job(j))
+        .collect();
+    jobs.sort_by(|a, b| a.namespace.cmp(&b.namespace).then(a.name.cmp(&b.name)));
+
     Inventory {
         namespaces,
         pods,
         nodes,
         volumes,
+        jobs,
+    }
+}
+
+fn convert_job(job: &PartialObjectMeta<Job>) -> JobInfo {
+    let meta = job.meta();
+    let cronjob = meta
+        .owner_references
+        .as_ref()
+        .and_then(|refs| {
+            refs.iter()
+                .find(|o| o.kind == "CronJob" && o.controller.unwrap_or(true))
+        })
+        .map(|o| o.name.clone())
+        .unwrap_or_default();
+    JobInfo {
+        namespace: meta.namespace.clone().unwrap_or_default(),
+        name: meta.name.clone().unwrap_or_default(),
+        cronjob,
+        created_seconds: meta
+            .creation_timestamp
+            .as_ref()
+            .map(|t| t.0.as_second())
+            .unwrap_or(0),
     }
 }
 
@@ -551,7 +601,7 @@ mod tests {
             "status": {"phase": "Bound", "capacity": {"storage": "1Gi"}}
         }))];
 
-        let inv = build(&pods, Some(&rs), &[], None, &pvcs);
+        let inv = build(&pods, Some(&rs), &[], None, &pvcs, None);
 
         // Sorted, and resolved past the ReplicaSet to the Deployment.
         let names: Vec<_> = inv.pods.iter().map(|p| p.key()).collect();
@@ -572,7 +622,7 @@ mod tests {
     #[test]
     fn without_replicasets_pods_stay_grouped_under_them() {
         let pods = vec![pod("shop", "web-abc-1", Some(("ReplicaSet", "web-abc")))];
-        let inv = build(&pods, None, &[], None, &[]);
+        let inv = build(&pods, None, &[], None, &[], None);
         assert_eq!(inv.pods[0].owner_kind, "ReplicaSet");
     }
 }

@@ -7,7 +7,7 @@
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListItem, ListState};
+use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState};
 use ratatui::Frame;
 
 use crate::app::{App, Pane};
@@ -124,6 +124,8 @@ fn render_box(
         .block(
             Block::default()
                 .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .title_style(Style::default().add_modifier(Modifier::BOLD))
                 .border_style(Style::default().fg(if focused {
                     theme.border_focus()
                 } else {

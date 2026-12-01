@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use super::PodInfo;
+use super::{JobInfo, PodInfo};
 
 /// A parsed `-l`/`--selector` expression.
 ///
@@ -104,27 +104,59 @@ fn owns_pods_directly(kind: &str) -> bool {
 ///
 /// Returns them in inventory order, which is namespace-then-name, so the
 /// merged timeline is at least deterministic between refreshes.
+///
+/// `jobs` is the Job inventory; it is only consulted for CronJob targets,
+/// whose pods are owned by the latest Job the CronJob spawned.
 pub fn pods_for<'a>(
     target: &LogTarget,
     pods: &'a [PodInfo],
     selector: &LabelSelector,
+    jobs: &[JobInfo],
 ) -> Vec<&'a PodInfo> {
     let kind = target.kind.to_ascii_lowercase();
+    let owner = match kind.as_str() {
+        // A CronJob never owns a pod directly; its latest Job does.
+        "cronjob" => match latest_job_of(target, jobs) {
+            Some(job) => ("job".to_string(), job),
+            // No Job inventory (watch not ready, token can't list them, or
+            // no run yet): resolve nothing rather than the wrong pods.
+            None => return Vec::new(),
+        },
+        _ => (kind, String::new()),
+    };
     pods.iter()
-        .filter(|pod| matches_target(&kind, target, pod))
+        .filter(|pod| matches_target(&owner, target, pod))
         .filter(|pod| selector.matches(&pod.labels))
         .collect()
 }
 
-fn matches_target(kind: &str, target: &LogTarget, pod: &PodInfo) -> bool {
-    match kind {
+/// The newest Job of a CronJob. Ties (same second) break by name, which is
+/// also the order the inventory is built in.
+fn latest_job_of(target: &LogTarget, jobs: &[JobInfo]) -> Option<String> {
+    jobs.iter()
+        .filter(|j| j.namespace == target.namespace && j.cronjob.eq_ignore_ascii_case(&target.name))
+        .max_by(|a, b| {
+            a.created_seconds
+                .cmp(&b.created_seconds)
+                .then_with(|| a.name.cmp(&b.name))
+        })
+        .map(|j| j.name.clone())
+}
+
+fn matches_target(owner: &(String, String), target: &LogTarget, pod: &PodInfo) -> bool {
+    match owner.0.as_str() {
         "pod" => pod.namespace == target.namespace && pod.name == target.name,
         // Cluster-scoped: a node's pods live in every namespace.
         "node" => pod.node == target.name,
         "namespace" => pod.namespace == target.name,
-        _ if owns_pods_directly(kind) => {
+        "job" if !owner.1.is_empty() => {
             pod.namespace == target.namespace
-                && pod.owner_kind.to_ascii_lowercase() == kind
+                && pod.owner_kind.eq_ignore_ascii_case("job")
+                && pod.owner_name == owner.1
+        }
+        _ if owns_pods_directly(&owner.0) => {
+            pod.namespace == target.namespace
+                && pod.owner_kind.to_ascii_lowercase() == owner.0
                 && pod.owner_name == target.name
         }
         // Services — and CRDs shaped like them — select by label. An empty
@@ -206,6 +238,10 @@ mod tests {
             .collect()
     }
 
+    fn empty_jobs() -> Vec<JobInfo> {
+        Vec::new()
+    }
+
     fn target(kind: &str, ns: &str, name: &str) -> LogTarget {
         LogTarget {
             kind: kind.into(),
@@ -222,6 +258,7 @@ mod tests {
             &target("Deployment", "shop", "api"),
             &inv,
             &LabelSelector::default(),
+            &empty_jobs(),
         );
         assert_eq!(names(got), ["shop/api-1", "shop/api-2"]);
     }
@@ -233,6 +270,7 @@ mod tests {
             &target("Pod", "shop", "api-1"),
             &inv,
             &LabelSelector::default(),
+            &empty_jobs(),
         );
         assert_eq!(names(got), ["shop/api-1"]);
     }
@@ -240,7 +278,12 @@ mod tests {
     #[test]
     fn a_node_selects_across_namespaces() {
         let inv = inventory();
-        let got = pods_for(&target("Node", "", "n1"), &inv, &LabelSelector::default());
+        let got = pods_for(
+            &target("Node", "", "n1"),
+            &inv,
+            &LabelSelector::default(),
+            &empty_jobs(),
+        );
         assert_eq!(names(got), ["shop/api-1", "shop/db-0", "other/api-1"]);
     }
 
@@ -250,7 +293,7 @@ mod tests {
         t.selector = [("app".to_string(), "api".to_string())].into();
         let inv = inventory();
         assert_eq!(
-            names(pods_for(&t, &inv, &LabelSelector::default())),
+            names(pods_for(&t, &inv, &LabelSelector::default(), &empty_jobs())),
             ["shop/api-1", "shop/api-2"]
         );
     }
@@ -264,6 +307,7 @@ mod tests {
             &target("Service", "shop", "headless"),
             &inv,
             &LabelSelector::default(),
+            &empty_jobs(),
         );
         assert!(got.is_empty());
     }
@@ -272,8 +316,79 @@ mod tests {
     fn an_extra_selector_narrows_the_result() {
         let sel = LabelSelector::parse("app=db").unwrap();
         let inv = inventory();
-        let got = pods_for(&target("Namespace", "", "shop"), &inv, &sel);
+        let got = pods_for(&target("Namespace", "", "shop"), &inv, &sel, &empty_jobs());
         assert_eq!(names(got), ["shop/db-0"]);
+    }
+
+    fn job(ns: &str, name: &str, cronjob: &str, created: i64) -> JobInfo {
+        JobInfo {
+            namespace: ns.into(),
+            name: name.into(),
+            cronjob: cronjob.into(),
+            created_seconds: created,
+        }
+    }
+
+    #[test]
+    fn a_cronjob_selects_the_pods_of_its_latest_run() {
+        let inv = vec![
+            // Pods are owned by their run's Job — the CronJob leaves no mark
+            // on them.
+            pod("shop", "run-latest-abc", ("Job", "run-latest"), "n1", &[]),
+            pod("shop", "run-old-abc", ("Job", "run-old"), "n1", &[]),
+            pod("shop", "other-run-abc", ("Job", "other-run"), "n1", &[]),
+        ];
+        let jobs = vec![
+            job("shop", "run-old", "nightly", 900),
+            // The latest run wins, despite sorting later by name.
+            job("shop", "run-latest", "nightly", 1000),
+            // A different CronJob's Job must not match.
+            job("shop", "other-run", "neighbour", 1200),
+            // A standalone Job keeps standalone pods.
+            job("shop", "solo", "", 1300),
+        ];
+        let got = pods_for(
+            &target("CronJob", "shop", "nightly"),
+            &inv,
+            &LabelSelector::default(),
+            &jobs,
+        );
+        assert_eq!(names(got), ["shop/run-latest-abc"]);
+    }
+
+    #[test]
+    fn a_cronjob_with_no_job_inventory_resolves_nothing() {
+        let inv = vec![pod(
+            "shop",
+            "nightly-2-run-x",
+            ("Job", "nightly-2"),
+            "n1",
+            &[],
+        )];
+        // No jobs at all (watch not ready, forbidden token, no run yet): the
+        // alternative would be sweeping in pods by `cronjob`'s empty selector.
+        let got = pods_for(
+            &target("CronJob", "shop", "nightly"),
+            &inv,
+            &LabelSelector::default(),
+            &empty_jobs(),
+        );
+        assert!(got.is_empty());
+    }
+
+    #[test]
+    fn a_standalone_job_selects_its_pods() {
+        let inv = vec![
+            pod("shop", "solo-abc", ("Job", "solo"), "n1", &[]),
+            pod("shop", "x", ("Deployment", "api"), "n1", &[]),
+        ];
+        let got = pods_for(
+            &target("Job", "shop", "solo"),
+            &inv,
+            &LabelSelector::default(),
+            &empty_jobs(),
+        );
+        assert_eq!(names(got), ["shop/solo-abc"]);
     }
 
     #[test]

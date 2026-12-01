@@ -250,13 +250,16 @@ pub struct App {
     /// Set when the namespace scope changes: the pollers are bound to a scope
     /// at spawn time, so they have to be restarted to follow it.
     pub pollers_stale: bool,
-    /// Whether the terminal captures the mouse (wheel scrolling). Off, the
-    /// terminal selects text instead, so a log line can be copied out.
-    /// Starts from `general.mouse`; `M` flips it.
+    /// Whether the terminal captures the mouse (wheel scrolling) on the
+    /// lists. Off, the terminal selects text instead. Starts from
+    /// `general.mouse`; `M` flips it.
     pub mouse_capture: bool,
-    /// Set when `mouse_capture` changes: the main loop owns the terminal and
-    /// applies it there.
-    pub mouse_stale: bool,
+    /// The same, inside an opened object (logs, describe, …). Off by default:
+    /// what is in there is text to be read and copied, so the terminal keeps
+    /// the mouse and the keys scroll. `M` flips it there.
+    pub object_mouse: bool,
+    /// Text for the main loop to put on the clipboard (OSC 52); `y` fills it.
+    pub clipboard: Option<String>,
 
     // ------------------------------------------------------------ resources
     /// Every listable kind the cluster serves, from its discovery API.
@@ -426,7 +429,8 @@ impl App {
             start_kind: None,
             pollers_stale: false,
             mouse_capture,
-            mouse_stale: false,
+            object_mouse: false,
+            clipboard: None,
             resource_types: Vec::new(),
             current_type: None,
             rows: Vec::new(),
@@ -1463,7 +1467,12 @@ impl App {
         let pods_for = crate::k8s::selection::pods_for;
         let mut wanted: Vec<StreamSpec> = Vec::new();
         if fleet.is_none() {
-            let pods = pods_for(&target, &self.inventory.pods, &self.selector);
+            let pods = pods_for(
+                &target,
+                &self.inventory.pods,
+                &self.selector,
+                &self.inventory.jobs,
+            );
             wanted = specs_for(pods, None);
         } else {
             for member in &self.log_members {
@@ -1474,8 +1483,15 @@ impl App {
                 } else {
                     continue;
                 };
+                // Job metadata per member is not collected in fleet mode, so a
+                // CronJob resolves its pods only on the local context for now.
+                let jobs = if *member == self.context_name {
+                    &self.inventory.jobs[..]
+                } else {
+                    &[]
+                };
                 wanted.extend(specs_for(
-                    pods_for(&target, pods, &self.selector),
+                    pods_for(&target, pods, &self.selector, jobs),
                     Some(member),
                 ));
             }
@@ -1905,7 +1921,7 @@ impl App {
         match event {
             Event::Key(key) => self.on_key(key),
             Event::Resize(_, _) => self.dirty = true,
-            Event::Mouse(m) if self.mouse_capture => match m.kind {
+            Event::Mouse(m) if self.mouse_active() => match m.kind {
                 MouseEventKind::ScrollUp => self.scroll_by(-3),
                 MouseEventKind::ScrollDown => self.scroll_by(3),
                 _ => {}
@@ -2138,6 +2154,7 @@ impl App {
             }
 
             KeyCode::Char('M') => self.toggle_mouse_capture(),
+            KeyCode::Char('y') if self.object_open() => self.copy_to_clipboard(),
 
             // `S` sorts whatever is in front: the list, or a metric table.
             KeyCode::Char('S') if self.right == RightMode::Browse => self.cycle_row_sort(),
@@ -2151,17 +2168,66 @@ impl App {
         }
     }
 
+    /// Whether an object is open: its logs, metrics, events or YAML.
+    pub fn object_open(&self) -> bool {
+        self.right == RightMode::Detail || self.describe_open
+    }
+
+    /// Whether the terminal should capture the mouse right now. The main
+    /// loop applies it whenever it changes.
+    pub fn mouse_active(&self) -> bool {
+        if self.object_open() {
+            self.object_mouse
+        } else {
+            self.mouse_capture
+        }
+    }
+
     /// `M`: hand the mouse to the terminal so text can be selected and
-    /// copied, or take it back for wheel scrolling.
+    /// copied, or take it back for wheel scrolling — on the lists and inside
+    /// an object separately.
     fn toggle_mouse_capture(&mut self) {
-        self.mouse_capture = !self.mouse_capture;
-        self.mouse_stale = true;
+        let on = if self.object_open() {
+            self.object_mouse = !self.object_mouse;
+            self.object_mouse
+        } else {
+            self.mouse_capture = !self.mouse_capture;
+            self.mouse_capture
+        };
         self.set_status(
-            if self.mouse_capture {
+            if on {
                 "mouse on — the wheel scrolls; M to select text"
             } else {
                 "mouse off — select text with the mouse; M to scroll again"
             },
+            StatusKind::Info,
+        );
+    }
+
+    /// `y`: the open object's YAML, or the log lines on screen, onto the
+    /// system clipboard — no mouse needed, and nothing of the frame around it.
+    fn copy_to_clipboard(&mut self) {
+        let (text, what) = if self.describe_open {
+            (self.describe_text.clone(), "the YAML")
+        } else if self.view == View::Logs {
+            let lines: Vec<&str> = self
+                .buffer
+                .view_range(self.scroll, self.viewport_height.max(1))
+                .map(|l| &*l.raw)
+                .collect();
+            (lines.join("\n"), "the log lines on screen")
+        } else {
+            self.set_status("y copies the YAML (d) or the logs (l)", StatusKind::Warn);
+            return;
+        };
+        if text.is_empty() {
+            self.set_status("nothing to copy yet", StatusKind::Warn);
+            return;
+        }
+        let lines = text.lines().count();
+        self.clipboard = Some(text);
+        self.set_status(
+            format!("copied {what} ({lines} lines) to the clipboard"),
             StatusKind::Info,
         );
     }
@@ -3320,11 +3386,10 @@ pub(crate) mod tests {
                 modifiers: KeyModifiers::NONE,
             }))
         };
-        assert!(app.mouse_capture && !app.mouse_stale);
+        assert!(app.mouse_capture && app.mouse_active());
 
         m(&mut app);
-        assert!(!app.mouse_capture);
-        assert!(std::mem::take(&mut app.mouse_stale));
+        assert!(!app.mouse_active());
         assert!(app.status.text.starts_with("mouse off"));
         // A stray wheel event while released does nothing.
         app.dirty = false;
@@ -3332,17 +3397,48 @@ pub(crate) mod tests {
         assert!(!app.dirty);
 
         m(&mut app);
-        assert!(app.mouse_capture);
-        assert!(std::mem::take(&mut app.mouse_stale));
+        assert!(app.mouse_active());
         assert!(app.status.text.starts_with("mouse on"));
+
+        // Inside an object the terminal keeps the mouse, so its text can be
+        // selected; `M` there is its own switch, and the list keeps its own.
+        app.right = RightMode::Detail;
+        assert!(!app.mouse_active());
+        m(&mut app);
+        assert!(app.mouse_active());
+        app.right = RightMode::Browse;
+        assert!(app.mouse_active());
+        app.describe_open = true;
+        assert!(app.mouse_active());
+        m(&mut app);
+        assert!(!app.mouse_active());
+        app.describe_open = false;
+        assert!(app.mouse_active());
 
         // `general.mouse = false` is only the starting state.
         let mut config = Config::default();
         config.general.mouse = false;
         let mut app = test_app(config);
-        assert!(!app.mouse_capture);
+        assert!(!app.mouse_active());
         m(&mut app);
-        assert!(app.mouse_capture && app.mouse_stale);
+        assert!(app.mouse_active());
+    }
+
+    #[tokio::test]
+    async fn y_copies_the_open_yaml() {
+        let mut app = test_app(Config::default());
+        let y = |app: &mut App| app.on_event(Event::Key(KeyEvent::from(KeyCode::Char('y'))));
+        y(&mut app);
+        assert!(app.clipboard.is_none());
+
+        app.describe_open = true;
+        app.describe_text = "kind: Pod\nmetadata:\n  name: api\n".into();
+        y(&mut app);
+        assert_eq!(
+            app.clipboard.as_deref(),
+            Some("kind: Pod\nmetadata:\n  name: api\n")
+        );
+        assert!(app.status.text.starts_with("copied the YAML (3 lines)"));
     }
 
     #[tokio::test]

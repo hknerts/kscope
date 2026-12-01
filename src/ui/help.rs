@@ -3,7 +3,7 @@
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::app::App;
@@ -70,7 +70,14 @@ const BINDINGS: &[(&str, &[(&str, &str)])] = &[
                 ":fleet stg",
                 "switch fleet (words and globs as -u); :fleet alone leaves",
             ),
-            ("M", "mouse: off to select and copy text, on to scroll"),
+            (
+                "y",
+                "copy the YAML, or the log lines on screen, to the clipboard",
+            ),
+            (
+                "M",
+                "mouse: off to select text (default inside an object), on to scroll",
+            ),
             ("Esc", "back one step: from any tab to the list, then quit"),
             ("?", "this help"),
             ("q  Ctrl-c", "quit"),
@@ -108,6 +115,8 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
 
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title_style(Style::default().add_modifier(Modifier::BOLD))
         .border_style(Style::default().fg(theme.border_focus()))
         .title(format!(" help · kscope {} ", env!("CARGO_PKG_VERSION")));
 

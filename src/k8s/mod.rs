@@ -224,6 +224,21 @@ pub struct Inventory {
     pub pods: Vec<PodInfo>,
     pub nodes: Vec<NodeInfo>,
     pub volumes: Vec<VolumeInfo>,
+    /// Jobs of the watched scope, so a CronJob picks out the Job behind its
+    /// latest run (pods only carry their immediate controller, the Job).
+    pub jobs: Vec<JobInfo>,
+}
+
+/// A Job, as seen by the inventory poller. Metadata only — kscope needs it to
+/// resolve a CronJob's pods, nothing else.
+#[derive(Debug, Clone, Default)]
+pub struct JobInfo {
+    pub namespace: String,
+    pub name: String,
+    /// Owning CronJob, empty for standalone Jobs.
+    pub cronjob: String,
+    /// Creation timestamp, used to pick the latest run.
+    pub created_seconds: i64,
 }
 
 /// Format an age in seconds the way kubectl does.

@@ -7,19 +7,14 @@
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
-};
+use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::Frame;
 
-use crate::app::{App, RightMode, View};
+use crate::app::App;
 use crate::config::Theme;
 use crate::logs::Level;
 
 pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
-    let theme = &app.config.theme;
-    let focused = app.right == RightMode::Detail && app.view == View::Logs;
-
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(3)])
@@ -27,23 +22,24 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
 
     draw_summary(f, app, chunks[0]);
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(if focused {
-            theme.border_focus()
-        } else {
-            theme.border()
-        }))
-        .title(title(app));
-
-    let inner = block.inner(chunks[1]);
-    f.render_widget(block, chunks[1]);
-
-    // The viewport height drives PageUp/PageDown and follow-mode anchoring.
-    app.viewport_height = inner.height as usize;
+    // The viewport height drives PageUp/PageDown and follow-mode anchoring;
+    // the rule on top takes one row.
+    let height = chunks[1].height.saturating_sub(1) as usize;
+    app.viewport_height = height;
     if app.follow {
         app.scroll = app.max_scroll();
     }
+    let block = super::text_frame(
+        app,
+        title(app),
+        app.scroll.min(app.buffer.view_len()),
+        height,
+        app.buffer.view_len(),
+    );
+    let theme = &app.config.theme;
+
+    let inner = block.inner(chunks[1]);
+    f.render_widget(block, chunks[1]);
 
     if app.attached.is_empty() {
         let hint = vec![
@@ -130,21 +126,6 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
         paragraph = paragraph.scroll((0, app.h_scroll as u16));
     }
     f.render_widget(paragraph, inner);
-
-    // Scrollbar on the right edge of the block.
-    let total = app.buffer.view_len();
-    if total > inner.height as usize {
-        let mut state =
-            ScrollbarState::new(total.saturating_sub(inner.height as usize)).position(app.scroll);
-        f.render_stateful_widget(
-            Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                .begin_symbol(None)
-                .end_symbol(None)
-                .style(Style::default().fg(theme.border())),
-            chunks[1],
-            &mut state,
-        );
-    }
 }
 
 /// `2024-05-01T10:11:12.123Z` → `10:11:12.123`, which is all that fits.

@@ -107,6 +107,13 @@ pub enum Command {
         #[arg(short, long, value_enum, default_value_t = Output::Table)]
         output: Output,
     },
+    /// Replace this binary with the latest release from GitHub, checked
+    /// against its published SHA-256. No build needed.
+    Update {
+        /// Only say whether a newer version exists.
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 /// How `get` prints what it found.
@@ -139,7 +146,7 @@ impl Cli {
     pub fn output(&self) -> Output {
         match &self.command {
             Some(Command::Get { output, .. }) => *output,
-            None => Output::Table,
+            _ => Output::Table,
         }
     }
 

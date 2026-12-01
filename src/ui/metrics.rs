@@ -8,7 +8,9 @@
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, Gauge, Paragraph, Row, Sparkline, Table, TableState};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Cell, Gauge, Paragraph, Row, Sparkline, Table, TableState,
+};
 use ratatui::Frame;
 
 use crate::app::App;
@@ -20,6 +22,8 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     let theme = &app.config.theme;
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title_style(Style::default().add_modifier(Modifier::BOLD))
         .border_style(Style::default().fg(theme.border_focus()))
         .title(format!(" metrics · {} ", subject(app)));
     let inner = block.inner(area);
@@ -91,10 +95,15 @@ fn draw_pods(f: &mut Frame, app: &mut App, area: Rect) {
         );
         return;
     };
-    let pods: Vec<String> = selection::pods_for(&target, &app.inventory.pods, &app.selector)
-        .iter()
-        .map(|p| p.key())
-        .collect();
+    let pods: Vec<String> = selection::pods_for(
+        &target,
+        &app.inventory.pods,
+        &app.selector,
+        &app.inventory.jobs,
+    )
+    .iter()
+    .map(|p| p.key())
+    .collect();
 
     if pods.is_empty() {
         f.render_widget(

@@ -7,7 +7,7 @@
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table};
 use ratatui::Frame;
 
 use crate::app::App;
@@ -24,6 +24,8 @@ pub fn draw(f: &mut Frame, app: &mut App, area: Rect) {
     let fleet = app.fleet.as_ref().map(|f| f.name.as_str()).unwrap_or("—");
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .title_style(Style::default().add_modifier(Modifier::BOLD))
         .border_style(Style::default().fg(theme.border_focus()))
         .title(format!(" all clusters · fleet {fleet} "));
     let inner = block.inner(area);

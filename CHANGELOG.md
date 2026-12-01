@@ -6,6 +6,29 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`kscope update`** replaces the binary with the latest GitHub release,
+  checked against its `.sha256`, without building. `--check` only reports.
+  Binaries managed by Nix, Homebrew, Scoop or krew are left to them.
+- **`y` copies to the clipboard**: in describe the whole YAML, in logs the
+  lines on screen. It uses OSC 52, so it works over ssh too.
+
+### Changed
+
+- **Text in an open object can be selected with the mouse.** Opening an
+  object hands the mouse to the terminal (`M` takes it back for the wheel),
+  and the object now fills the width, with no contexts pane, side borders or
+  scrollbar beside it, so a selection is only its text. Where you are in a
+  long text is shown on the title rule instead (`41–80 of 230 · 34%`).
+- Rounded panels and a cleaner tab strip.
+- The README is now short; the full reference moved to `docs/GUIDE.md`.
+
+### Fixed
+
+- **A CronJob's logs follow its latest run.** Its pods only name their Job,
+  so kscope now watches Jobs (metadata only) to find the newest one.
+
 ## [1.8.0] - 2026-10-26
 
 ### Added

@@ -17,7 +17,7 @@ mod resources;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, Paragraph};
 use ratatui::Frame;
 
 use crate::app::{App, InputMode, Pane, RightMode, StatusKind, View};
@@ -37,17 +37,18 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     draw_header(f, app, chunks[0]);
 
-    let body = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(28), Constraint::Min(20)])
-        .split(chunks[1]);
-
-    contexts::draw(f, app, body[0]);
-    match app.right {
-        // Describe takes the place of the list, in the same window.
-        RightMode::Browse if app.describe_open => describe::draw(f, app, body[1]),
-        RightMode::Browse => resources::draw(f, app, body[1]),
-        RightMode::Detail => draw_detail(f, app, body[1]),
+    // An open object gets the whole width: more room for long log lines and
+    // YAML, and a mouse selection that picks up only its text, not the
+    // contexts pane beside it.
+    if app.object_open() {
+        draw_detail(f, app, chunks[1]);
+    } else {
+        let body = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Length(28), Constraint::Min(20)])
+            .split(chunks[1]);
+        contexts::draw(f, app, body[0]);
+        resources::draw(f, app, body[1]);
     }
 
     draw_status(f, app, chunks[2]);
@@ -83,14 +84,15 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
         .map(|r| r.key())
         .unwrap_or_else(|| "—".into());
 
-    // One tab per view, each with its key, the open one highlighted; the
-    // same four names the header and help use.
-    let mut spans = vec![Span::styled(
-        format!(" {}   ", truncate(&subject, 40)),
-        Style::default()
-            .fg(theme.accent())
-            .add_modifier(Modifier::BOLD),
-    )];
+    // One tab per view, each with its key, the open one a filled pill; the
+    // same names the header and help use.
+    let mut spans = vec![
+        Span::styled(" ◉ ", Style::default().fg(theme.accent())),
+        Span::styled(
+            format!("{}  ", truncate(&subject, 48)),
+            name_style.add_modifier(Modifier::BOLD),
+        ),
+    ];
     let tabs = [
         ("l", "logs", app.view == View::Logs && !app.describe_open),
         (
@@ -122,8 +124,14 @@ fn draw_detail(f: &mut Frame, app: &mut App, area: Rect) {
         }
         spans.push(Span::raw(" "));
     }
-    spans.push(Span::styled("    Esc back", dim));
+    let back = Line::from(vec![
+        Span::styled("y", key_style),
+        Span::styled(" copy  ", dim),
+        Span::styled("Esc", key_style),
+        Span::styled(" back ", dim),
+    ]);
     f.render_widget(Paragraph::new(Line::from(spans)), rows[0]);
+    f.render_widget(Paragraph::new(back).right_aligned(), rows[0]);
 
     if app.describe_open {
         describe::draw(f, app, rows[1]);
@@ -185,6 +193,7 @@ fn draw_completions(f: &mut Frame, app: &App, body: Rect) {
         List::new(items).block(
             Block::default()
                 .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(theme.border_focus()))
                 .title(title),
         ),
@@ -435,6 +444,12 @@ fn draw_shortcuts(f: &mut Frame, app: &App, area: Rect) {
 
     let mut bindings: Vec<(&str, &str)> = Vec::new();
     match (app.pane, app.right) {
+        _ if app.describe_open => {
+            bindings.push(("y", "copy the YAML"));
+            bindings.push(("v", "show secret values"));
+            bindings.push(("M", "mouse: scroll or select"));
+            bindings.push(("Esc", "back to the list"));
+        }
         (Pane::Contexts, _) => {
             bindings.push(("Enter", "switch to it"));
             bindings.push(("/", "fleet, e.g. stg"));
@@ -468,6 +483,7 @@ fn draw_shortcuts(f: &mut Frame, app: &App, area: Rect) {
                     {
                         bindings.push(("v", "node service"));
                     }
+                    bindings.push(("y", "copy what is on screen"));
                     bindings.push(("s", "save to file"));
                 }
                 View::Metrics => {
@@ -654,7 +670,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         },
     }
     // Only said when off: it explains why the wheel no longer scrolls.
-    if !app.mouse_capture {
+    if !app.mouse_active() {
         fact(
             "mouse off: select text".to_string(),
             Style::default().fg(theme.warn()),
@@ -688,6 +704,40 @@ pub(crate) fn table_window(selected: usize, len: usize, height: usize) -> std::o
     let selected = selected.min(len.saturating_sub(1));
     let start = (selected + 1).saturating_sub(height);
     start..(start + height).min(len)
+}
+
+/// The frame around text meant to be read and copied (logs, YAML): a rule
+/// on top carrying the title and, on the right, where in the text you are.
+/// No side borders and no scrollbar, so a mouse selection is only the text.
+pub(crate) fn text_frame<'a>(
+    app: &App,
+    title: String,
+    top: usize,
+    height: usize,
+    total: usize,
+) -> Block<'a> {
+    let theme = &app.config.theme;
+    let mut block = Block::default()
+        .borders(Borders::TOP)
+        .border_style(Style::default().fg(theme.border_focus()))
+        .title(Line::from(Span::styled(
+            title,
+            Style::default()
+                .fg(theme.accent())
+                .add_modifier(Modifier::BOLD),
+        )));
+    if total > height {
+        let last = (top + height).min(total);
+        let pct = last * 100 / total.max(1);
+        block = block.title(
+            Line::from(Span::styled(
+                format!(" {}–{last} of {total} · {pct}% ", top + 1),
+                Style::default().fg(Theme::color(&theme.trace)),
+            ))
+            .right_aligned(),
+        );
+    }
+    block
 }
 
 pub(crate) fn truncate(s: &str, max: usize) -> String {
@@ -984,11 +1034,11 @@ mod render_tests {
         let screen = render(&mut app, 160, 30);
         let fleets = screen
             .iter()
-            .position(|r| r.contains("┌ fleets ─"))
+            .position(|r| r.contains("╭ fleets ─"))
             .unwrap();
         let contexts = screen
             .iter()
-            .position(|r| r.contains("┌ contexts ─"))
+            .position(|r| r.contains("╭ contexts ─"))
             .unwrap();
         let row = |text: &str| screen.iter().position(|r| r.contains(text)).unwrap();
         assert!(fleets < row("◇ stg ×2"), "{}", screen.join("\n"));
@@ -1008,7 +1058,7 @@ mod render_tests {
     }
 
     #[tokio::test]
-    async fn describe_opens_in_the_right_pane_not_over_the_screen() {
+    async fn an_open_object_is_plain_text_across_the_whole_width() {
         let mut app = test_app(Config::default());
         app.describe_open = true;
         app.on_describe(Ok(serde_json::json!({
@@ -1017,16 +1067,14 @@ mod render_tests {
         })));
         let screen = render(&mut app, 160, 30);
         let body = screen[6..28].join("\n");
-        // The contexts pane is still drawn beside it, every row of it.
-        assert!(body.contains("┌ contexts ─"), "{body}");
-        assert!(
-            body.contains("stg-us") && body.contains("prod-eu"),
-            "{body}"
-        );
-        // Describe starts where the list starts, right of the contexts.
-        let row = screen.iter().find(|r| r.contains(" describe · ")).unwrap();
-        let col = row[..row.find(" describe · ").unwrap()].chars().count();
-        assert_eq!(col, 29, "{row}");
-        assert!(body.contains("kind: Pod"), "{body}");
+        // The contexts pane steps aside, so a mouse selection of a line picks
+        // up the line and nothing else: no pane beside it, no border, no
+        // scrollbar.
+        assert!(!body.contains("contexts"), "{body}");
+        assert!(!body.contains('│'), "{body}");
+        let row = screen.iter().find(|r| r.contains("kind: Pod")).unwrap();
+        assert!(row.starts_with("kind: Pod"), "{row}");
+        // And the mouse is the terminal's while it is open.
+        assert!(!app.mouse_active());
     }
 }

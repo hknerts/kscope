@@ -52,7 +52,12 @@ spec:
       containers:
         - name: app
           image: busybox:1.36
-          command: ["sh", "-c", "i=0; while true; do i=\$((i+1)); echo \"\$(date -u +%FT%TZ) INFO $app $env-$region request \$i ok\"; [ \$((i % 7)) -eq 0 ] && echo \"\$(date -u +%FT%TZ) ERROR $app $env-$region upstream timeout\"; sleep 2; done"]
+          # A little real work per request, and limits, so the metrics tab has
+          # usage to show and percentages to compute.
+          command: ["sh", "-c", "i=0; while true; do i=\$((i+1)); head -c 300000 /dev/urandom | md5sum >/dev/null; echo \"\$(date -u +%FT%TZ) INFO $app $env-$region request \$i ok\"; [ \$((i % 5)) -eq 0 ] && echo \"\$(date -u +%FT%TZ) WARN $app $env-$region slow response\"; [ \$((i % 7)) -eq 0 ] && echo \"\$(date -u +%FT%TZ) ERROR $app $env-$region upstream timeout\"; sleep 2; done"]
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 50m, memory: 16Mi}
 YAML
   done
   # Something in trouble, for `!` to find: one crash-looping pod per staging cluster.

@@ -1,10 +1,11 @@
 //! kscope — a read-only Kubernetes TUI for logs and live metrics.
 
 mod cli;
+mod update;
 
 use kscope::{app, config, event, k8s, ui};
 
-use std::io::{self, Stdout};
+use std::io::{self, Stdout, Write as _};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -27,6 +28,10 @@ use k8s::resources::{ResourceRow, ResourceType};
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    // Needs no config and no cluster.
+    if let Some(cli::Command::Update { check }) = cli.command {
+        return update::run(check);
+    }
     init_tracing(&cli);
 
     let mut config = Config::load_with_env(cli.config.as_deref())?;
@@ -488,6 +493,8 @@ async fn run(
     // Fleet-wide logs re-read the other members' pods on the same interval,
     // so a rollout there hands the stream over to the new pods.
     let mut last_member_pods = Instant::now();
+    // What the terminal was last told; `setup_terminal` applied the config.
+    let mut mouse_applied = app.config.general.mouse;
 
     loop {
         let next_frame = tokio::time::Instant::from_std(last_draw + frame_budget);
@@ -595,13 +602,24 @@ async fn run(
             );
         }
 
-        // `M` released or re-took the mouse; only the loop owns the terminal.
-        if std::mem::take(&mut app.mouse_stale) {
-            if app.mouse_capture {
+        // Opening an object hands the mouse to the terminal so its text can
+        // be selected, and `M` flips it; only the loop owns the terminal.
+        if app.mouse_active() != mouse_applied {
+            mouse_applied = app.mouse_active();
+            if mouse_applied {
                 execute!(terminal.backend_mut(), EnableMouseCapture)?;
             } else {
                 execute!(terminal.backend_mut(), DisableMouseCapture)?;
             }
+        }
+        // `y`: OSC 52 asks the terminal to set the clipboard, which works
+        // over ssh too — the terminal, not this host, owns the clipboard.
+        if let Some(text) = app.clipboard.take() {
+            use base64::Engine as _;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(text);
+            let backend = terminal.backend_mut();
+            write!(backend, "\x1b]52;c;{encoded}\x07")?;
+            backend.flush()?;
         }
 
         if app.fleet.is_some() && last_member_pods.elapsed() >= fleet_refresh {
