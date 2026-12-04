@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **kube 5.2 and k8s-openapi 0.29** (Kubernetes 1.33 API types). Clears
+  RUSTSEC-2026-0600 from the dependency audit; kscope uses rustls, not
+  `openssl-tls`, so release binaries were not affected.
+- **chrono replaced by jiff**, already in the tree through k8s-openapi.
+  Clears RUSTSEC-2026-0543 (chrono unmaintained).
+- **Minimum Rust version is now 1.95**, which kube 5.2 requires.
+
 ## [1.9.0] - 2026-12-01
 
 ### Added

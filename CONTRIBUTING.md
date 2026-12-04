@@ -49,7 +49,7 @@ reset the workloads.
   `cargo run -- -u stg`.
 * **Rust:** the toolchain comes from `rust-toolchain.toml` (stable, with
   rustfmt and clippy), so a plain [rustup](https://rustup.rs) install is
-  enough. The minimum supported version is 1.89.
+  enough. The minimum supported version is 1.95.
 
 ### Recording the demo
 
@@ -95,7 +95,7 @@ make check      # cargo fmt, clippy with warnings denied, and the test suite
 ```
 
 CI runs the same on Linux, macOS and Windows. It also checks the minimum
-supported Rust version (1.89), audits dependencies, builds the container image
+supported Rust version (1.95), audits dependencies, builds the container image
 for amd64 and arm64, and runs the end-to-end job against kind.
 
 For UI changes, a screenshot in the pull request helps reviewers a lot.

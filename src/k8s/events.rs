@@ -151,7 +151,7 @@ pub fn spawn(
 
 /// Flatten the cached events, newest first.
 pub fn collect(objects: &[Arc<Event>]) -> Vec<EventInfo> {
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let mut events: Vec<EventInfo> = objects.iter().map(|e| convert(e, now)).collect();
     // Most recent first: that is the only order anyone reads events in.
     events.sort_by_key(|e| e.age_seconds);

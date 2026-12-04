@@ -234,7 +234,7 @@ pub fn build(
     claim_objects: &[Arc<PersistentVolumeClaim>],
     job_objects: Option<&[Arc<PartialObjectMeta<Job>>]>,
 ) -> Inventory {
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now().as_second();
 
     let mut pods: Vec<PodInfo> = Vec::with_capacity(pod_objects.len());
     let mut claim_users: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
@@ -338,7 +338,7 @@ fn convert_job(job: &PartialObjectMeta<Job>) -> JobInfo {
     }
 }
 
-fn convert_pod(pod: &Pod, now: chrono::DateTime<chrono::Utc>) -> (PodInfo, Vec<String>) {
+fn convert_pod(pod: &Pod, now: i64) -> (PodInfo, Vec<String>) {
     let meta = &pod.metadata;
     let spec = pod.spec.as_ref();
     let status = pod.status.as_ref();
@@ -364,7 +364,7 @@ fn convert_pod(pod: &Pod, now: chrono::DateTime<chrono::Utc>) -> (PodInfo, Vec<S
     let age_seconds = meta
         .creation_timestamp
         .as_ref()
-        .map(|t| now.timestamp() - t.0.as_second())
+        .map(|t| now - t.0.as_second())
         .unwrap_or(0);
 
     let mut statuses: BTreeMap<&str, (bool, i32, String)> = BTreeMap::new();

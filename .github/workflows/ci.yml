@@ -55,10 +55,10 @@ jobs:
       # rust-toolchain.toml says "stable", and a toolchain file beats the
       # `rustup default` the action sets, so without this the job quietly
       # checked on stable. RUSTUP_TOOLCHAIN beats the file.
-      RUSTUP_TOOLCHAIN: "1.89.0"
+      RUSTUP_TOOLCHAIN: "1.95.0"
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.89.0
+      - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
       - name: Fail unless this is the declared MSRV
         run: |
