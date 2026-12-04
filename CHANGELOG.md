@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-05
+
 ### Fixed
 
 - **A log line that only looks like a timestamp no longer crashes kscope**
@@ -30,6 +32,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **chrono replaced by jiff**, already in the tree through k8s-openapi.
   Clears RUSTSEC-2026-0543 (chrono unmaintained).
 - **Minimum Rust version is now 1.95**, which kube 5.2 requires.
+- tokio 1.54.1; clap 4.6.10, regex 1.13.2, anyhow 1.0.105, unicode-width
+  0.2.3. CI actions: upload-artifact 7, build-push-action 7,
+  metadata-action 6, kind-action 1.15.
 
 ## [1.9.0] - 2026-12-01
 
