@@ -43,9 +43,15 @@ pub fn run(check_only: bool) -> Result<()> {
     let work = std::env::temp_dir().join(format!("kscope-update-{}", std::process::id()));
     // Fails if the directory exists: in a shared /tmp another user could
     // have created it in advance to swap the download. Private to us.
-    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let builder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
+    };
+    #[cfg(not(unix))]
+    let builder = std::fs::DirBuilder::new();
     builder
         .create(&work)
         .with_context(|| format!("could not create {}", work.display()))?;
