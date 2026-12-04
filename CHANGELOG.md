@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A log line that only looks like a timestamp no longer crashes kscope**
+  when timestamps are shown and a multi-byte character falls at the cut.
+
+### Security
+
+- **`kscope update`** keeps redirects on HTTPS too, unpacks into a fresh
+  private (0700) directory that must not exist beforehand, and removes any
+  leftover file or link where it stages the new binary.
+- **CI and release workflows**: every action pinned to a commit SHA,
+  checkouts no longer keep the token on disk, and release builds no longer
+  restore caches that pull-request runs can write. Dependabot now also
+  watches the Dockerfile's base images.
+- `#![forbid(unsafe_code)]` on the library and the binary.
+
 ### Changed
 
 - **kube 5.2 and k8s-openapi 0.29** (Kubernetes 1.33 API types). Clears

@@ -1,0 +1,3 @@
+# kscope's image runs an interactive TUI on demand, not a long-lived service:
+# there is nothing for a HEALTHCHECK to probe.
+DS-0026

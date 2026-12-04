@@ -11,6 +11,8 @@
 //!   polling. Every call is a `get`/`list`/`watch`; nothing mutates.
 //! * [`app`] — state and key handling. [`ui`] — rendering.
 
+#![forbid(unsafe_code)]
+
 pub mod app;
 pub mod compare;
 pub mod config;
