@@ -12,6 +12,11 @@ updates:
     directory: "/"
     schedule:
       interval: monthly
+    ignore:
+      # Its branches are toolchains (stable, 1.95.0), and the pinned commit
+      # decides which one runs. Dependabot mixes them up (#57); updated by
+      # hand together with the MSRV.
+      - dependency-name: dtolnay/rust-toolchain
   # Base images in the Dockerfile (rust builder, distroless runtime).
   - package-ecosystem: docker
     directory: "/"
