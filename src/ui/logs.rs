@@ -133,8 +133,9 @@ fn clock(ts: &str) -> &str {
     match ts.find('T') {
         Some(i) => {
             let rest = &ts[i + 1..];
-            let end = rest.len().min(12);
-            &rest[..end]
+            // `get` rather than slicing: a line that only looks like a
+            // timestamp may hold a multi-byte character at the cut.
+            rest.get(..rest.len().min(12)).unwrap_or(rest)
         }
         None => ts,
     }
@@ -249,6 +250,8 @@ mod tests {
     fn extracts_clock_from_timestamp() {
         assert_eq!(clock("2024-05-01T10:11:12.123456789Z"), "10:11:12.123");
         assert_eq!(clock("no-timestamp"), "no-timestamp");
+        // A cut inside a multi-byte character must not panic the TUI.
+        assert_eq!(clock("2024-05-01T10:11:12.12é rest"), "10:11:12.12é rest");
     }
 
     #[test]

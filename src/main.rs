@@ -1,5 +1,7 @@
 //! kscope — a read-only Kubernetes TUI for logs and live metrics.
 
+#![forbid(unsafe_code)]
+
 mod cli;
 mod update;
 

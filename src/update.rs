@@ -41,7 +41,14 @@ pub fn run(check_only: bool) -> Result<()> {
     let url = format!("https://github.com/{REPO}/releases/download/{latest}/{archive}");
 
     let work = std::env::temp_dir().join(format!("kscope-update-{}", std::process::id()));
-    std::fs::create_dir_all(&work)?;
+    // Fails if the directory exists: in a shared /tmp another user could
+    // have created it in advance to swap the download. Private to us.
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(&work)
+        .with_context(|| format!("could not create {}", work.display()))?;
     let result = install(&url, &archive, &work, &exe);
     let _ = std::fs::remove_dir_all(&work);
     result?;
@@ -98,6 +105,11 @@ fn replace(new: &Path, exe: &Path) -> Result<()> {
             e.into()
         }
     };
+    // A leftover (or planted) file or link there must not redirect the copy.
+    match std::fs::remove_file(&staged) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(denied(e)),
+        _ => {}
+    }
     std::fs::copy(new, &staged).map_err(denied)?;
     #[cfg(unix)]
     {
@@ -132,7 +144,16 @@ fn latest_tag() -> Result<String> {
 
 fn curl() -> Command {
     let mut cmd = Command::new("curl");
-    cmd.args(["-sSfL", "--proto", "=https", "-A", "kscope-updater"]);
+    // HTTPS only, for GitHub's redirects to its download host too.
+    cmd.args([
+        "-sSfL",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "-A",
+        "kscope-updater",
+    ]);
     cmd
 }
 
