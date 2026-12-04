@@ -2735,7 +2735,7 @@ impl App {
         };
         let path = dir.join(format!(
             "kscope-{}.log",
-            chrono::Local::now().format("%Y%m%d-%H%M%S")
+            jiff::Zoned::now().strftime("%Y%m%d-%H%M%S")
         ));
         let written = std::fs::create_dir_all(&dir)
             .and_then(|()| std::fs::write(&path, self.buffer.to_plain_text()));

@@ -221,7 +221,7 @@ pub async fn list(
     if !selector.trim().is_empty() {
         lp = lp.labels(selector.trim());
     }
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
 
     // Page through rather than stopping at the first page: a single capped
     // LIST silently hid everything past item 1000 on a big cluster. Each page
