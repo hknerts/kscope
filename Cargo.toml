@@ -51,7 +51,7 @@ clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 regex = "1"
 memchr = "2"
 directories = "6"
-jiff = "0.2"
+jiff = "1.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 http = "1"
